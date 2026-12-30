@@ -31,6 +31,24 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("serviceOn", false)
         set(v) = sp.edit().putBoolean("serviceOn", v).apply()
 
+    var rootAssist: Boolean
+        get() = sp.getBoolean("rootAssist", false)
+        set(v) = sp.edit().putBoolean("rootAssist", v).apply()
+
+    /** v1.9：只有指定蓝牙已连接时才允许后台运行（开机自启/同步启动都受此门控）。 */
+    var autoStartOnBtOnly: Boolean
+        get() = sp.getBoolean("autoStartOnBtOnly", true)
+        set(v) = sp.edit().putBoolean("autoStartOnBtOnly", v).apply()
+
+    /** 开机后用 Root 辅助静默拉起后台服务，无需打开界面。 */
+    var bootAutoStart: Boolean
+        get() = sp.getBoolean("bootAutoStart", true)
+        set(v) = sp.edit().putBoolean("bootAutoStart", v).apply()
+
+    var tankCapacityLiters: Double
+        get() = sp.getFloat("tankCapacityLiters", 50f).toDouble()
+        set(v) = sp.edit().putFloat("tankCapacityLiters", v.coerceIn(1.0, 300.0).toFloat()).apply()
+
     var minIntervalSec: Int
         get() = sp.getInt("minIntervalSec", 2)
         set(v) = sp.edit().putInt("minIntervalSec", v.coerceIn(1, 60)).apply()
@@ -42,4 +60,14 @@ class Prefs(ctx: Context) {
     var minAccuracyMeters: Int
         get() = sp.getInt("minAccuracyMeters", 30)
         set(v) = sp.edit().putInt("minAccuracyMeters", v.coerceIn(5, 500)).apply()
+
+    /** 演示模式：无 OBD 硬件时用内置数据跑通诊断、数据流与趋势图。 */
+    var demoMode: Boolean
+        get() = sp.getBoolean("obdDemoMode", false)
+        set(v) = sp.edit().putBoolean("obdDemoMode", v).apply()
+
+    /** 实时数据中勾选的 PID，逗号分隔。 */
+    var obdSelectedPids: String
+        get() = sp.getString("obdSelectedPids", "") ?: ""
+        set(v) = sp.edit().putString("obdSelectedPids", v).apply()
 }

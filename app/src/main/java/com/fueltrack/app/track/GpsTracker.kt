@@ -3,6 +3,7 @@ package com.fueltrack.app.track
 import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Location
+import com.fueltrack.app.data.TrackPoint
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
@@ -22,6 +23,9 @@ class GpsTracker(
     private var startTs: Long = 0L
     private var distanceM: Double = 0.0
     private var maxSpeed: Double = 0.0
+    // v2.1：整段轨迹点，行程结束时入库，用于回看路线
+    private val route = mutableListOf<TrackPoint>()
+    private var distanceKmRaw: Double = 0.0
 
     @SuppressLint("MissingPermission")
     fun start(onUpdate: (distanceKm: Double, speedKmh: Double, avgKmh: Double) -> Unit): Boolean {
@@ -32,6 +36,8 @@ class GpsTracker(
         last = null
         distanceM = 0.0
         maxSpeed = 0.0
+        distanceKmRaw = 0.0
+        route.clear()
         startTs = System.currentTimeMillis()
         val l = object : LocationListener {
             override fun onLocationChanged(location: Location) {
@@ -39,6 +45,7 @@ class GpsTracker(
                 if (location.hasAccuracy() && location.accuracy > minAccuracyM) return
                 if (prev == null) {
                     last = location
+                    addRoutePoint(location)
                     onUpdate(0.0, location.speed * 3.6, 0.0)
                     return
                 }
@@ -48,6 +55,8 @@ class GpsTracker(
                 if (d < minMoveM) return
                 distanceM += d
                 last = location
+                addRoutePoint(location)
+                distanceKmRaw = distanceM / 1000.0
                 val spd = location.speed * 3.6
                 if (spd > maxSpeed) maxSpeed = spd
                 val hours = ((System.currentTimeMillis() - startTs) / 3600000.0).coerceAtLeast(0.0001)
@@ -79,6 +88,18 @@ class GpsTracker(
         }
     }
 
+    /** 轨迹点超上限时隔点抽稀，避免长行程把数据库塞爆。 */
+    private fun addRoutePoint(location: Location) {
+        route += TrackPoint(location.latitude, location.longitude)
+        if (route.size > MAX_ROUTE_POINTS) {
+            val trimmed = route.filterIndexed { index, _ -> index % 2 == 0 }
+            route.clear()
+            route.addAll(trimmed)
+        }
+    }
+
+    fun routePoints(): List<TrackPoint> = route.toList()
+
     fun stop() {
         val lm = manager
         val l = listener
@@ -90,5 +111,12 @@ class GpsTracker(
     }
 
     fun distanceKm(): Double = (distanceM / 1000.0 * 100).roundToInt() / 100.0
+
+    /** 未取整的里程（入库用，避免长行程被截断）。 */
+    fun distanceKmExact(): Double = distanceKmRaw
     fun elapsedMs(): Long = if (startTs == 0L) 0L else System.currentTimeMillis() - startTs
+
+    companion object {
+        const val MAX_ROUTE_POINTS = 2400
+    }
 }

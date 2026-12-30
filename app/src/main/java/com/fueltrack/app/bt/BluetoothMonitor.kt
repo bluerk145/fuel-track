@@ -11,13 +11,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import java.util.concurrent.ConcurrentHashMap
 
 object BluetoothMonitor {
 
     fun adapter(ctx: Context): BluetoothAdapter? =
         (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
 
-    fun isEnabled(ctx: Context): Boolean = adapter(ctx)?.isEnabled == true
+    fun isEnabled(ctx: Context): Boolean = try {
+        adapter(ctx)?.isEnabled == true
+    } catch (e: SecurityException) {
+        false
+    }
 
     /** 已配对设备：address to name */
     fun pairedDevices(ctx: Context): List<Pair<String, String>> {
@@ -43,7 +48,7 @@ object BluetoothMonitor {
      */
     fun isAudioConnected(ctx: Context, address: String): Boolean {
         val a = adapter(ctx) ?: return false
-        if (!a.isEnabled) return false
+        if (!isEnabled(ctx)) return false
         val dev = try { a.getRemoteDevice(address) } catch (e: IllegalArgumentException) { null } ?: return false
         val key = dev.address.uppercase()
 
@@ -52,17 +57,27 @@ object BluetoothMonitor {
 
         // 2) profile 代理
         try {
-            if (a.getProfileConnectionState(BluetoothProfile.HEADSET) == BluetoothProfile.STATE_CONNECTED) {
+            if (a.getProfileConnectionState(BluetoothProfile.HEADSET) == BluetoothAdapter.STATE_CONNECTED) {
                 val proxy = headsetProxy ?: return catchConnect(a, dev)
                 if (proxy.connectedDevices?.any { it.address.equals(key, true) } == true) return true
             }
-            if (a.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED) {
+            if (a.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothAdapter.STATE_CONNECTED) {
                 val proxy = a2dpProxy ?: return catchConnect(a, dev)
                 if (proxy.connectedDevices?.any { it.address.equals(key, true) } == true) return true
             }
         } catch (e: SecurityException) {
         } catch (e: Exception) {
         }
+        return catchConnect(a, dev)
+    }
+
+    /** OBD 等 RFCOMM 设备使用 ACL 状态，不要求音频 Profile。 */
+    fun isAclConnected(ctx: Context, address: String): Boolean {
+        if (address.isBlank() || !isEnabled(ctx)) return false
+        val key = address.uppercase()
+        aclCache[key]?.let { return it }
+        val a = adapter(ctx) ?: return false
+        val dev = try { a.getRemoteDevice(address) } catch (e: Exception) { null } ?: return false
         return catchConnect(a, dev)
     }
 
@@ -117,7 +132,23 @@ object BluetoothMonitor {
         }
     }
 
-    private val aclCache = HashMap<String, Boolean>()
+    private val aclCache = ConcurrentHashMap<String, Boolean>()
+
+    fun setAclState(address: String, connected: Boolean) {
+        aclCache[address.uppercase()] = connected
+    }
+
+    fun clearAclStates() {
+        aclCache.clear()
+    }
+
+    fun stopProfileProxies(ctx: Context) {
+        val a = adapter(ctx)
+        try { headsetProxy?.let { a?.closeProfileProxy(BluetoothProfile.HEADSET, it) } } catch (e: Exception) { }
+        try { a2dpProxy?.let { a?.closeProfileProxy(BluetoothProfile.A2DP, it) } } catch (e: Exception) { }
+        headsetProxy = null
+        a2dpProxy = null
+    }
 
     fun startAclWatch(ctx: Context) {
         if (receiver != null) return
@@ -130,8 +161,8 @@ object BluetoothMonitor {
                     @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
                 val addr = dev?.address?.uppercase() ?: return
                 when (act) {
-                    BluetoothDevice.ACTION_ACL_CONNECTED -> aclCache[addr] = true
-                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> aclCache[addr] = false
+                    BluetoothDevice.ACTION_ACL_CONNECTED -> setAclState(addr, true)
+                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> setAclState(addr, false)
                 }
             }
         }
